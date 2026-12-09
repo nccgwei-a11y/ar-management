@@ -101,10 +101,48 @@ function monthInvoiceTotal(month){
   return state.invoices.filter(i=>i.month===month).reduce((s,i)=>s+invTotal(i),0);
 }
 function monthProfit(month){return monthInvoiceTotal(month)-expenseOf(month);}
-function invTotal(i){return i.currency==="USD"?i.total*state.fxUSD:i.total;}
-function invPaid(i){return i.currency==="USD"?(i.paidAmount||0)*state.fxUSD:(i.paidAmount||0);}
-function invFee(i){return i.currency==="USD"?(i.fee||0)*state.fxUSD:(i.fee||0);}
-function invUnpaid(i){return Math.max(0,invTotal(i)-invPaid(i)-invFee(i));}
+/* Excel J 列「Tổng cộng tiền thanh toán」是月度合计的唯一依据。
+   新版把原币金额存在 total，把 J 列 VND 金额存在 totalVND；
+   旧版美金数据曾把 J 列 VND 金额直接存入 total，这里自动识别，避免再次乘汇率。 */
+function invHasSheetVND(i){
+  if(i.currency!=="USD")return false;
+  if(parseAmount(i.totalVND)>0)return true;
+  const native=parseAmount(i.goods)+parseAmount(i.tax);
+  return native>0&&parseAmount(i.total)>native*1000;
+}
+function invNativeTotal(i){
+  if(i.currency!=="USD")return parseAmount(i.total);
+  // 仅旧数据需要还原原币；新数据的 total 已是原币金额。
+  if(invHasSheetVND(i)&&parseAmount(i.totalVND)<=0){
+    return parseAmount(i.goods)+parseAmount(i.tax)||parseAmount(i.total)/state.fxUSD;
+  }
+  return parseAmount(i.total);
+}
+function invNativePaid(i){
+  const paid=parseAmount(i.paidAmount);
+  // 旧版自动清款会把 J 列 VND 金额同时写入 paidAmount。
+  if(i.currency==="USD"&&parseAmount(i.totalVND)<=0&&invHasSheetVND(i)&&paid>=parseAmount(i.total)-0.001)return invNativeTotal(i);
+  return paid;
+}
+function invNativeUnpaid(i){return Math.max(0,invNativeTotal(i)-invNativePaid(i)-parseAmount(i.fee));}
+function invTotal(i){
+  if(i.currency!=="USD")return parseAmount(i.total);
+  if(parseAmount(i.totalVND)>0)return parseAmount(i.totalVND);
+  if(invHasSheetVND(i))return parseAmount(i.total);
+  return parseAmount(i.total)*state.fxUSD;
+}
+function invPaid(i){
+  const paid=invNativePaid(i);
+  if(i.currency!=="USD")return paid;
+  // 已全额收讫且无手续费时，实际收入同样采用 Excel J 列原值。
+  if(invHasSheetVND(i)&&parseAmount(i.fee)===0&&paid>=invNativeTotal(i)-0.001)return invTotal(i);
+  return paid*state.fxUSD;
+}
+function invFee(i){return i.currency==="USD"?parseAmount(i.fee)*state.fxUSD:parseAmount(i.fee);}
+function invUnpaid(i){
+  if(invNativeUnpaid(i)<=0.001)return 0;
+  return Math.max(0,invTotal(i)-invPaid(i)-invFee(i));
+}
 function invoiceStatus(i){
   if(i.cash) return "cash";
   if(invUnpaid(i)<=0) return "paid";
@@ -256,10 +294,10 @@ function renderMonthPreview(c){
               <td>${esc(i.taxNo)||"—"}</td><td class="name">${esc(i.address)||"—"}</td>
               <td class="num">${i.currency==="USD"?fmtUSD(i.goods):fmtVND(i.goods)}</td>
               <td class="num">${i.currency==="USD"?fmtUSD(i.tax):fmtVND(i.tax)}</td>
-              <td class="num"><b>${i.currency==="USD"?fmtUSD(i.total):fmtVND(i.total)}</b></td>
-              <td class="num green">${i.currency==="USD"?fmtUSD(i.paidAmount||0):fmtVND(i.paidAmount||0)}</td>
+              <td class="num"><b>${i.currency==="USD"?fmtUSD(invNativeTotal(i)):fmtVND(invNativeTotal(i))}</b></td>
+              <td class="num green">${i.currency==="USD"?fmtUSD(invNativePaid(i)):fmtVND(invNativePaid(i))}</td>
               <td class="num amber">${i.fee?(i.currency==="USD"?fmtUSD(i.fee):fmtVND(i.fee)):"0"}</td>
-              <td class="num red">${i.currency==="USD"?fmtUSD(Math.max(0,i.total-(i.paidAmount||0)-(i.fee||0))):fmtVND(invUnpaid(i))}</td>
+              <td class="num red">${i.currency==="USD"?fmtUSD(invNativeUnpaid(i)):fmtVND(invUnpaid(i))}</td>
               <td class="sr-col sr-stat">${i.cash?'<span class="tag" style="background:#fff7d6;color:#a16207">现金收入</span>':(invUnpaid(i)<=0?'<span class="tag paid">已清款</span>':((i.paidAmount||0)>0?'<span class="tag part">部分</span>':'<span class="tag unpaid">未收</span>'))}</td>
               <td class="sr-col sr-mark" style="white-space:nowrap">${markDotsHtml(i)}</td>
             </tr>`).join("")}
@@ -274,9 +312,9 @@ function exportMonthPreview(m){
   const rows=list.map((i,k)=>({
     "STT":k+1,"客户代码":i.code,"开票日期":i.date,"发票号":i.invoiceNo,"公司名称":i.customer,
     "税号":i.taxNo||"","地址":i.address||"","币种":i.currency,
-    "货款":i.goods,"增值税":i.tax,"含税总额":i.total,
-    "实际收入":i.paidAmount||0,"手续费":i.fee||0,
-    "未收金额":Math.max(0,i.total-(i.paidAmount||0)-(i.fee||0)),
+    "货款":i.goods,"增值税":i.tax,"含税总额":invNativeTotal(i),"含税总额(VND)":invTotal(i),
+    "实际收入":invNativePaid(i),"手续费":i.fee||0,
+    "未收金额":invNativeUnpaid(i),
     "状态":i.cash?"现金收入":(invUnpaid(i)<=0?"已清款":"未收"),
     "标记":i.mark?MARK_LABEL[i.mark]:""}));
   const wb=XLSX.utils.book_new();
@@ -421,10 +459,10 @@ function renderCustomers(c){
                       <td>${monthLabel(i.month)}</td><td>${esc(i.invoiceNo)||"—"}</td><td>${esc(i.date)}</td>
                       <td class="num">${i.currency==="USD"?fmtUSD(i.goods):fmtVND(i.goods)}</td>
                       <td class="num">${i.currency==="USD"?fmtUSD(i.tax):fmtVND(i.tax)}</td>
-                      <td class="num">${i.currency==="USD"?fmtUSD(i.total)+' <span class="tag usd">USD</span>':fmtVND(i.total)}</td>
-                      <td class="num green">${i.currency==="USD"?fmtUSD(i.paidAmount||0):fmtVND(i.paidAmount||0)}</td>
+                      <td class="num">${i.currency==="USD"?fmtUSD(invNativeTotal(i))+' <span class="tag usd">USD</span>':fmtVND(invNativeTotal(i))}</td>
+                      <td class="num green">${i.currency==="USD"?fmtUSD(invNativePaid(i)):fmtVND(invNativePaid(i))}</td>
                       <td class="num amber">${i.fee?(i.currency==="USD"?fmtUSD(i.fee):fmtVND(i.fee)):"0"}</td>
-                      <td class="num red">${i.currency==="USD"?fmtUSD(Math.max(0,i.total-(i.paidAmount||0)-(i.fee||0))):fmtVND(invUnpaid(i))}</td>
+                      <td class="num red">${i.currency==="USD"?fmtUSD(invNativeUnpaid(i)):fmtVND(invUnpaid(i))}</td>
                       <td>${invUnpaid(i)<=0?'<span class="tag paid">已结清</span>':((i.paidAmount||0)>0?'<span class="tag part">部分</span>':'<span class="tag unpaid">未收</span>')}</td>
                       <td style="white-space:nowrap">${markDotsHtml(i)}</td>
                       <td style="white-space:normal">${invUnpaid(i)>0?`<button class="btn sm" onclick="collectInvoice('${i.id}')">收款</button>
@@ -480,14 +518,14 @@ let invoicePayRows=[];
 function collectInvoice(id){
   const i=state.invoices.find(x=>x.id===id);if(!i)return;
   const cur=i.currency||"VND";
-  const unpaid=Math.max(0,i.total-(i.paidAmount||0)-(i.fee||0));
+  const unpaid=invNativeUnpaid(i);
   invoicePayRows=[{date:todayStr(),amount:cur==="USD"?+unpaid.toFixed(2):Math.round(unpaid)}];
   openModal(`
     <h4>发票收款（可一次登记多笔）</h4>
     <div class="mline"><span>客户</span><b>${esc(i.customer)}</b></div>
     <div class="mline"><span>发票号</span><span>${esc(i.invoiceNo)}</span></div>
-    <div class="mline"><span>含税总额</span><span>${cur==="USD"?fmtUSD(i.total)+" USD":fmtVND(i.total)+" VND"}</span></div>
-    <div class="mline"><span>已收</span><span>${cur==="USD"?fmtUSD(i.paidAmount||0):fmtVND(i.paidAmount||0)}</span></div>
+    <div class="mline"><span>含税总额</span><span>${cur==="USD"?fmtUSD(invNativeTotal(i))+" USD":fmtVND(invNativeTotal(i))+" VND"}</span></div>
+    <div class="mline"><span>已收</span><span>${cur==="USD"?fmtUSD(invNativePaid(i)):fmtVND(invNativePaid(i))}</span></div>
     <div class="mline"><span>未收</span><span class="red">${cur==="USD"?fmtUSD(unpaid):fmtVND(unpaid)}</span></div>
     <div style="margin-top:14px"><b style="font-size:13px">收款明细（每行一笔，各自日期和金额）</b></div>
     <div id="payRowsBox" style="margin-top:8px"></div>
@@ -516,7 +554,7 @@ function removeInvoicePayRow(k){invoicePayRows.splice(k,1);renderInvoicePayRows(
 async function confirmPay(id){
   const i=state.invoices.find(x=>x.id===id);
   const cur=i.currency||"VND";
-  const remain=i.total-(i.paidAmount||0)-(i.fee||0);
+  const remain=invNativeUnpaid(i);
   const rows=invoicePayRows.map(r=>({date:r.date,amount:parseAmount(r.amount)}));
   if(rows.some(r=>!r.date)){alert("每笔收款都要选择日期");return;}
   if(rows.some(r=>r.amount<=0)){alert("每笔收款金额都要大于 0");return;}
@@ -526,9 +564,9 @@ async function confirmPay(id){
   if(sum>cap+0.001){alert("收款合计不能超过未收余额 "+remain);return;}
   let fee=0;
   if(feeMode)fee=remain-sum;
-  i.paidAmount=(i.paidAmount||0)+sum;
+  i.paidAmount=invNativePaid(i)+sum;
   i.fee=(i.fee||0)+fee;
-  if((i.paidAmount||0)+(i.fee||0)>=i.total-0.001)i.paidAt=rows.map(r=>r.date).sort().slice(-1)[0];
+  if(invNativeUnpaid(i)<=0.001)i.paidAt=rows.map(r=>r.date).sort().slice(-1)[0];
   for(let k=0;k<rows.length;k++){
     const r=rows[k];
     const rowFee=(k===rows.length-1)?fee:0;
@@ -543,7 +581,7 @@ async function confirmPay(id){
 function quickSettleInvoice(id){
   const i=state.invoices.find(x=>x.id===id);if(!i)return;
   const cur=i.currency||"VND";
-  const remain=i.total-(i.paidAmount||0)-(i.fee||0);
+  const remain=invNativeUnpaid(i);
   openModal(`
     <h4>清款（按实际收款记账）</h4>
     <div class="mline"><span>发票号</span><span>${esc(i.invoiceNo)}</span></div>
@@ -559,11 +597,11 @@ async function confirmQuickSettle(id){
   const i=state.invoices.find(x=>x.id===id);
   const cur=i.currency||"VND";
   const v=parseAmount($("#qsInput").value);
-  const remain=i.total-(i.paidAmount||0)-(i.fee||0);
+  const remain=invNativeUnpaid(i);
   if(v<=0||v>remain+0.001){alert("金额需在 0 到 "+remain+" 之间");return;}
   const fee=remain-v;
   const date=$("#qsDate").value||todayStr();
-  i.fee=(i.fee||0)+fee;i.paidAmount=(i.paidAmount||0)+v;i.paidAt=date;
+  i.fee=(i.fee||0)+fee;i.paidAmount=invNativePaid(i)+v;i.paidAt=date;
   await dbPut("payments",{id:uid(),customer:i.customer,code:i.code,
     currency:cur,amount:v,date,fee,
     note:fee>0?"清款-银行手续费 "+(cur==="USD"?fmtUSD(fee):fmtVND(fee)):"清款",
@@ -580,8 +618,8 @@ function customerCurrency(name){
 function quickSettleCustomer(name){
   const cur=customerCurrency(name);
   const list=state.invoices.filter(i=>i.customer===name);
-  const total=list.reduce((s,i)=>s+i.total,0);
-  const paid=list.reduce((s,i)=>s+(i.paidAmount||0),0);
+  const total=list.reduce((s,i)=>s+invNativeTotal(i),0);
+  const paid=list.reduce((s,i)=>s+invNativePaid(i),0);
   const oldFee=list.reduce((s,i)=>s+(i.fee||0),0);
   const remain=total-paid-oldFee;
   openModal(`
@@ -599,15 +637,15 @@ async function confirmQuickSettleCustomer(name){
   const cur=customerCurrency(name);
   const v=parseAmount($("#qscInput").value);
   const date=$("#qscDate").value||todayStr();
-  const invs=state.invoices.filter(i=>i.customer===name&&i.total-(i.paidAmount||0)-(i.fee||0)>0).sort(invOrder);
-  const remainAll=invs.reduce((s,i)=>s+i.total-(i.paidAmount||0)-(i.fee||0),0);
+  const invs=state.invoices.filter(i=>i.customer===name&&invNativeUnpaid(i)>0).sort(invOrder);
+  const remainAll=invs.reduce((s,i)=>s+invNativeUnpaid(i),0);
   if(v<=0||v>remainAll+0.001){alert("金额需在 0 到 "+remainAll+" 之间");return;}
   let left=v,totalFee=0;const allocations=[];
   for(let k=0;k<invs.length;k++){
-    const i=invs[k],cap=i.total-(i.paidAmount||0)-(i.fee||0);
+    const i=invs[k],cap=invNativeUnpaid(i);
     const pay=Math.min(cap,left);let fee=0;
     if(k===invs.length-1){fee=cap-pay;i.fee=(i.fee||0)+fee;totalFee+=fee;}
-    i.paidAmount=(i.paidAmount||0)+pay;i.paidAt=date;
+    i.paidAmount=invNativePaid(i)+pay;i.paidAt=date;
     allocations.push({invoiceId:i.id,amount:pay,fee});left-=pay;
     await dbPut("invoices",i);
   }
@@ -619,8 +657,8 @@ async function confirmQuickSettleCustomer(name){
 function collectCustomer(name){
   const cur=customerCurrency(name);
   const list=state.invoices.filter(i=>i.customer===name);
-  const total=list.reduce((s,i)=>s+i.total,0);
-  const paid=list.reduce((s,i)=>s+(i.paidAmount||0),0);
+  const total=list.reduce((s,i)=>s+invNativeTotal(i),0);
+  const paid=list.reduce((s,i)=>s+invNativePaid(i),0);
   const unpaid=total-paid;
   openModal(`
     <h4>登记收款（可分多次）</h4>
@@ -648,13 +686,13 @@ async function confirmCustomerPay(name){
   const note=$("#custPayNote").value;
   if(amount<=0){alert("请输入收款金额");return;}
   const feeMode=$("#custFeeMode").checked;
-  const invs=state.invoices.filter(i=>i.customer===name&&i.total-(i.paidAmount||0)-(i.fee||0)>0)
+  const invs=state.invoices.filter(i=>i.customer===name&&invNativeUnpaid(i)>0)
     .sort(invOrder);
   let remain=amount;const allocations=[];let totalFee=0;
   for(let k=0;k<invs.length;k++){
     const i=invs[k];
     if(remain<=0&&!feeMode)break;
-    const cap=i.total-(i.paidAmount||0)-(i.fee||0);
+    const cap=invNativeUnpaid(i);
     const pay=Math.min(cap,remain);
     let fee=0;
     if(feeMode&&k===invs.length-1){
@@ -662,8 +700,8 @@ async function confirmCustomerPay(name){
       fee=cap-pay;
       i.fee=(i.fee||0)+fee;totalFee+=fee;
     }
-    i.paidAmount=(i.paidAmount||0)+pay;
-    if((i.paidAmount||0)+(i.fee||0)>=i.total-0.001)i.paidAt=date;
+    i.paidAmount=invNativePaid(i)+pay;
+    if(invNativeUnpaid(i)<=0.001)i.paidAt=date;
     allocations.push({invoiceId:i.id,amount:pay,fee});
     remain-=pay;
     await dbPut("invoices",i);
@@ -714,7 +752,7 @@ async function deletePayment(id){
 async function settleCustomer(name){
   if(!confirm("确认将「"+name+"」当前区间内所有未收发票全部标记为已收？"))return;
   const ids=filteredInvoices().filter(i=>i.customer===name&&invUnpaid(i)>0);
-  for(const i of ids){i.paidAmount=i.total;i.paidAt=todayStr();await dbPut("invoices",i);}
+  for(const i of ids){i.paidAmount=invNativeTotal(i);i.paidAt=todayStr();await dbPut("invoices",i);}
   render();
 }
 
@@ -855,7 +893,7 @@ function fillReceiptInvoices(name){
   const list=state.invoices.filter(i=>i.customer===name&&invUnpaid(i)>0).sort(invOrder);
   if(!list.length){sel.innerHTML='<option value="">请先选择客户</option>';return;}
   sel.innerHTML='<option value="">按客户登记（从最早的发票开始自动分配）</option>'+list.map(i=>{
-    const un=Math.max(0,i.total-(i.paidAmount||0)-(i.fee||0));
+    const un=invNativeUnpaid(i);
     return `<option value="${esc(i.id)}">${monthLabel(i.month)} · ${esc(i.invoiceNo)||"无发票号"} · 未收 ${i.currency==="USD"?fmtUSD(un)+" USD":fmtVND(un)}</option>`;
   }).join("");
 }
@@ -888,7 +926,7 @@ async function confirmEditPaymentDate(id){
   await dbPut("payments",p);
   for(const a of p.allocations||[]){
     const i=state.invoices.find(x=>x.id===a.invoiceId);
-    if(i&&(i.paidAmount||0)+(i.fee||0)>=i.total-0.001){
+    if(i&&invNativeUnpaid(i)<=0.001){
       const ds=state.payments.filter(x=>(x.allocations||[]).some(y=>y.invoiceId===i.id))
         .map(x=>x.id===p.id?date:x.date).filter(Boolean).sort();
       i.paidAt=ds[ds.length-1]||date;
@@ -1390,7 +1428,7 @@ function renderWizard(){
   const existingMonths=new Set(w.sheets.map(s=>s.month).filter(m=>state.batches.find(b=>b.month===m)));
   const sheetRows=w.sheets.map((s,i)=>{
     const {out,ignored}=buildParsed(s);
-    const sum=out.reduce((a,x)=>a+(x.currency==="USD"?x.total*state.fxUSD:x.total),0);
+    const sum=out.reduce((a,x)=>a+parseAmount(x.totalVND),0);
     const paid=out.filter(x=>x.settled&&!x.cash).length;
     const cash=out.filter(x=>x.cash).length;
     return {i,out,ignored,sum,paid,cash,month:s.month,dup:dupMonths.has(s.month)};
@@ -1399,7 +1437,7 @@ function renderWizard(){
   const totalPaid=sheetRows.reduce((a,x)=>a+x.paid,0);
   const totalCash=sheetRows.reduce((a,x)=>a+x.cash,0);
   wz.innerHTML=`
-    <div class="note-line">📄 ${esc(w.fileName)}，检测到 <b>${w.sheets.length}</b> 个工作表，自动识别月份并逐表导入；<b>黄色底纹行自动标记已收款</b>，<b>无发票号的现金行按现金收入记账</b>，仅无客户无金额的合计行跳过。</div>
+    <div class="note-line">📄 ${esc(w.fileName)}，检测到 <b>${w.sheets.length}</b> 个工作表，自动识别月份并逐表导入；<b>月度合计直接按「Tổng cộng tiền thanh toán」列逐行相加</b>，美金行不重复乘汇率；黄色底纹行自动标记已收款，无发票号的现金行按现金收入记账。</div>
     ${[...dupMonths].length?`<div class="warn-line">⚠️ 存在重复月份：${[...dupMonths].map(monthLabel).join("、")}，请修改后再保存。</div>`:""}
     ${[...existingMonths].length?`<div class="warn-line">⚠️ ${[...existingMonths].map(monthLabel).join("、")} 已导入过，确认保存将<b>替换</b>对应月份数据。</div>`:""}
     <div class="panel"><div class="tbl-scroll"><table>
@@ -1464,23 +1502,27 @@ function buildParsed(s){
     const get=k=>s.mapping[k]>=0?r[s.mapping[k]]:"";
     const invoiceNo=String(get("invoiceNo")||"").trim();
     const customer=String(get("customer")||"").trim();
-    const total=parseAmount(get("total"));
+    const sheetTotal=parseAmount(get("total"));
     const tail=String(r[r.length-1]||"");
     const currency=/美金|USD/i.test(tail)?"USD":"VND";
+    const goods=parseAmount(get("goods")),tax=parseAmount(get("tax"));
+    // J 列已经是 VND 付款总额；美金原币金额取货款＋税额，月度合计固定使用 J 列。
+    const total=currency==="USD"?(goods+tax||sheetTotal/state.fxUSD):sheetTotal;
+    const totalVND=sheetTotal;
     const yellow=(s.yellowRows||new Set()).has(sheetRow);
-    if(total===0){ignored.push({reason:"金额为0"});return;}
+    if(totalVND===0){ignored.push({reason:"金额为0"});return;}
     // 无发票号但有客户名和金额：现金收入（不开票），直接清款
     if(!invoiceNo){
       if(!customer){ignored.push({reason:"无客户名（合计行）"});return;}
       out.push({code:String(get("code")||"").trim(),customer,invoiceNo:"",date:String(get("date")||"").trim(),
         taxNo:String(get("taxNo")||"").trim(),address:String(get("address")||"").trim(),
-        goods:parseAmount(get("goods")),tax:parseAmount(get("tax")),total,currency,settled:true,cash:true,sheetRow});
+        goods,tax,total,totalVND,currency,settled:true,cash:true,sheetRow});
       return;
     }
     if(!customer){ignored.push({reason:"无客户名"});return;}
     out.push({code:String(get("code")||"").trim(),customer,invoiceNo,date:String(get("date")||"").trim(),
       taxNo:String(get("taxNo")||"").trim(),address:String(get("address")||"").trim(),
-      goods:parseAmount(get("goods")),tax:parseAmount(get("tax")),total,currency,settled:yellow,cash:false});
+      goods,tax,total,totalVND,currency,settled:yellow,cash:false});
   });
   return {out,ignored};
 }
@@ -1651,8 +1693,8 @@ function exportCustomers(){
     "未收余额(VND)":Math.round(s.unpaid)}));
   const detail=list.map(i=>({"月份":monthLabel(i.month),"客户代码":i.code,"客户名称":i.customer,
     "发票号":i.invoiceNo,"开票日期":i.date,"币种":i.currency,"货款":i.goods,"税额":i.tax,
-    "含税总额":i.total,"实际收入":i.paidAmount||0,"手续费":i.fee||0,
-    "未收金额":Math.max(0,i.total-(i.paidAmount||0)-(i.fee||0)),
+    "含税总额":invNativeTotal(i),"含税总额(VND)":invTotal(i),"实际收入":invNativePaid(i),"手续费":i.fee||0,
+    "未收金额":invNativeUnpaid(i),
     "状态":i.cash?"现金收入":(invUnpaid(i)<=0?"已清款":((i.paidAmount||0)>0?"部分收款":"未收")),
     "标记":i.mark?MARK_LABEL[i.mark]:""}));
   const wb=XLSX.utils.book_new();
