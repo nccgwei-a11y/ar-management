@@ -1562,13 +1562,18 @@ async function saveWizard(){
     if(!out.length)continue;
     const old=state.batches.find(b=>b.month===s.month);
     if(old){
-      const oldIds=new Set(state.invoices.filter(i=>i.batchId===old.id).map(i=>i.id));
-      for(const p of state.payments.filter(p=>p.allocations.some(a=>oldIds.has(a.invoiceId))))await dbDel("payments",p.id);
-      await dbDel("batches",old.id);
-      for(const i of state.invoices.filter(i=>i.batchId===old.id))await dbDel("invoices",i.id);
+      const oldInvoices=state.invoices.filter(i=>i.month===s.month||i.batchId===old.id);
+      const oldIds=new Set(oldInvoices.map(i=>i.id));
+      const oldPayments=state.payments.filter(p=>(p.allocations||[]).some(a=>oldIds.has(a.invoiceId)));
+      const oldPayIds=new Set(oldPayments.map(p=>p.id));
+      const ops=[...oldPayments.map(p=>({cname:"payments",id:p.id})),...oldInvoices.map(i=>({cname:"invoices",id:i.id})),{cname:"batches",id:old.id}];
+      await Cloud.removeGroup(ops);
+      Cloud.data.payments=Cloud.data.payments.filter(p=>!oldPayIds.has(p.id));
+      Cloud.data.invoices=Cloud.data.invoices.filter(i=>!oldIds.has(i.id));
+      Cloud.data.batches=Cloud.data.batches.filter(b=>b.id!==old.id);
       state.batches=state.batches.filter(b=>b.id!==old.id);
-      state.invoices=state.invoices.filter(i=>i.batchId!==old.id);
-      state.payments=state.payments.filter(p=>!p.allocations.some(a=>oldIds.has(a.invoiceId)));
+      state.invoices=state.invoices.filter(i=>!oldIds.has(i.id));
+      state.payments=state.payments.filter(p=>!oldPayIds.has(p.id));
     }
     const batch={id:uid(),month:s.month,fileName:w.fileName+" / "+s.name,importedAt:new Date().toISOString(),count:out.length};
     await dbPut("batches",batch);
@@ -1594,6 +1599,17 @@ function cancelWizard(){state.wizard=null;$("#dropZone").style.display="block";$
 
 /* ============ 数据管理 ============ */
 function renderData(c){
+  const batchMonths=new Set(state.batches.map(b=>b.month));
+  const orphanMonths=[...new Set([...state.invoices.map(i=>i.month),...Object.keys(state.expenses)])]
+    .filter(m=>m&&!batchMonths.has(m)).sort().reverse();
+  const orphanHtml=orphanMonths.length?`<div class="panel">
+    <div class="ph"><h3>未关联批次的月份</h3><span class="result-count">这些月份仍会显示在总览，可在这里彻底清理</span></div>
+    <div class="tbl-scroll"><table><thead><tr><th>月份</th><th class="num">残留发票数</th><th>支出记录</th><th></th></tr></thead>
+      <tbody>${orphanMonths.map(m=>`<tr><td><b>${monthLabel(m)}</b></td>
+        <td class="num">${state.invoices.filter(i=>i.month===m).length}</td>
+        <td>${hasExpense(m)?fmtVND(expenseOf(m)):"—"}</td>
+        <td><button class="btn sm danger" onclick="deleteMonthData('${m}')">删除该月全部记录</button></td></tr>`).join("")}</tbody></table></div>
+  </div>`:"";
   c.innerHTML=`
     <div class="panel">
       <div class="ph"><h3>已导入批次</h3><div class="spacer"></div>
@@ -1615,6 +1631,7 @@ function renderData(c){
               <button class="btn sm danger" onclick="deleteBatch('${b.id}')">删除</button></td></tr>`;
           }).join("")}</tbody></table>`:`<div class="empty"><div class="e1">🗂️</div>暂无导入批次</div>`}
       </div></div>
+    ${orphanHtml}
     <div class="panel">
       <div class="ph"><h3>参数设置</h3></div>
       <div class="pb">
@@ -1625,14 +1642,37 @@ function renderData(c){
       </div></div>`;
   $("#restoreFile").onchange=e=>{if(e.target.files[0])restoreData(e.target.files[0]);};
 }
-async function deleteBatch(id){
-  const b=state.batches.find(x=>x.id===id);
-  if(!await confirmDelete("确认删除 "+monthLabel(b.month)+" 全部数据（含收款记录）？"))return;
-  const invIds=new Set(state.invoices.filter(i=>i.batchId===id).map(i=>i.id));
-  for(const p of state.payments.filter(p=>p.allocations.some(a=>invIds.has(a.invoiceId))))await dbDel("payments",p.id);
-  await dbDel("batches",id);
-  for(const i of state.invoices.filter(i=>i.batchId===id))await dbDel("invoices",i.id);
-  await loadState();render();
+async function deleteMonthData(month,batchId){
+  const batches=state.batches.filter(b=>b.month===month||(batchId&&b.id===batchId));
+  const invoices=state.invoices.filter(i=>i.month===month||(batchId&&i.batchId===batchId));
+  if(!invoices.length&&!batches.length&&!hasExpense(month)){alert(monthLabel(month)+" 没有可删除的记录");return;}
+  if(!await confirmDelete("确认删除 "+monthLabel(month)+" 全部发票、收款和支出记录？此操作会同步到三端。"))return;
+  const invIds=new Set(invoices.map(i=>i.id));
+  const payments=state.payments.filter(p=>(p.allocations||[]).some(a=>invIds.has(a.invoiceId)));
+  const payIds=new Set(payments.map(p=>p.id));
+  const batchIds=new Set(batches.map(b=>b.id));
+  const ops=[
+    ...payments.map(p=>({cname:"payments",id:p.id})),
+    ...invoices.map(i=>({cname:"invoices",id:i.id})),
+    ...batches.map(b=>({cname:"batches",id:b.id}))
+  ];
+  if(hasExpense(month))ops.push({cname:"kv",id:"expense_"+month});
+  try{
+    await Cloud.removeGroup(ops);
+    // 立即清理本机状态；Firestore 后续快照会再次核对云端结果。
+    Cloud.data.payments=Cloud.data.payments.filter(p=>!payIds.has(p.id));
+    Cloud.data.invoices=Cloud.data.invoices.filter(i=>!invIds.has(i.id));
+    Cloud.data.batches=Cloud.data.batches.filter(b=>!batchIds.has(b.id));
+    Cloud.data.kv=Cloud.data.kv.filter(x=>x.key!=="expense_"+month);
+    await loadState();render();
+  }catch(err){
+    console.error("删除月份失败",err);
+    alert("删除未完成，请保持联网后重试；原有记录未被拆散删除。错误："+(err.message||err));
+  }
+}
+function deleteBatch(id){
+  const b=state.batches.find(x=>x.id===id);if(!b)return;
+  return deleteMonthData(b.month,id);
 }
 async function saveFx(){
   const v=parseAmount($("#setFx").value);if(!v)return;

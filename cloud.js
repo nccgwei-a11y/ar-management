@@ -39,6 +39,14 @@
     remove(cname, id) {
       return db.collection(cname).doc(String(id)).delete();
     },
+    // 同一月份的批次、发票、收款和支出作为一个原子批次删除，避免只删一半。
+    removeGroup(ops) {
+      if (!ops.length) return Promise.resolve();
+      if (ops.length > 450) return Promise.reject(new Error("单次删除记录过多，请先备份后分批处理"));
+      const batch = db.batch();
+      ops.forEach(op => batch.delete(db.collection(op.cname).doc(String(op.id))));
+      return batch.commit();
+    },
 
     onData(cb) { this.listeners.push(cb); },
     onStatus(cb) { this.statusListeners.push(cb); },
