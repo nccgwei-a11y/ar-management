@@ -1,7 +1,7 @@
 {
   "name": "越南協發有限公司财务管理",
   "short_name": "協發财务管理",
-  "description": "越南協發有限公司财务管理",
+  "description": "越南協發有限公司财务管理 · Firebase 云同步纯网页版",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

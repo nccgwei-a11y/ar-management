@@ -1612,8 +1612,14 @@ function renderData(c){
   </div>`:"";
   c.innerHTML=`
     <div class="panel">
+      <div class="ph"><h3>全部同步数据</h3><span class="result-count">建议在同步状态显示「已同步」时下载</span></div>
+      <div class="pb">
+        <button class="btn primary" onclick="backupData()">⬇ 下载全部同步数据（JSON）</button>
+        <div class="muted" style="margin-top:10px;font-size:12.5px;line-height:1.6">包含 ${state.batches.length} 个批次、${state.invoices.length} 张发票、${state.payments.length} 笔收款、${Object.keys(state.expenses).length} 个月支出及全部云端设置。文件可用于恢复备份，不包含登录密码。</div>
+      </div>
+    </div>
+    <div class="panel">
       <div class="ph"><h3>已导入批次</h3><div class="spacer"></div>
-        <button class="btn sm" onclick="backupData()">导出备份</button>
         <button class="btn sm" onclick="$('#restoreFile').click()">恢复备份</button>
         <button class="btn sm danger" onclick="doLogout()">退出登录</button>
         <input type="file" id="restoreFile" accept=".json" style="display:none"></div>
@@ -1679,22 +1685,41 @@ async function saveFx(){
   state.fxUSD=v;await kvSet("fxUSD",v);alert("已保存");render();
 }
 function backupData(){
-  const data={version:3,exportedAt:new Date().toISOString(),fxUSD:state.fxUSD,
-    batches:state.batches,invoices:state.invoices,payments:state.payments,expenses:state.expenses};
-  const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
+  const clone=x=>JSON.parse(JSON.stringify(x||[]));
+  const collections={
+    batches:clone(Cloud.data.batches),invoices:clone(Cloud.data.invoices),
+    payments:clone(Cloud.data.payments),kv:clone(Cloud.data.kv)
+  };
+  const data={
+    version:4,exportedAt:new Date().toISOString(),lastSyncAt:Cloud.lastSyncAt||null,syncStatus:Cloud.status||"",
+    collections,
+    // 保留 v3 字段，旧版恢复功能也能读取这份全量备份。
+    batches:collections.batches,invoices:collections.invoices,payments:collections.payments,
+    fxUSD:state.fxUSD,expenses:JSON.parse(JSON.stringify(state.expenses||{}))
+  };
+  const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json;charset=utf-8"});
   const a=document.createElement("a");
-  a.href=URL.createObjectURL(blob);a.download="未收货款备份_"+todayStr()+".json";a.click();
+  a.href=URL.createObjectURL(blob);a.download="協發全部同步数据_"+todayStr()+".json";a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1500);
 }
 async function restoreData(file){
   const text=await file.text();
-  if(!confirm("恢复将覆盖当前全部数据，确认？"))return;
+  if(!confirm("恢复将把备份中的数据写入云端，相同 ID 的记录会被覆盖，确认？"))return;
   let d;try{d=JSON.parse(text);}catch(err){alert("备份文件无法识别");return;}
-  if(!Array.isArray(d.batches)||!Array.isArray(d.invoices)){alert("备份文件无法识别");return;}
-  for(const b of d.batches)await dbPut("batches",b);
-  for(const i of d.invoices)await dbPut("invoices",i);
-  for(const p of d.payments||[])await dbPut("payments",p);
-  for(const [month,amount] of Object.entries(d.expenses||{}))await kvSet("expense_"+month,parseAmount(amount));
-  if(d.fxUSD)state.fxUSD=d.fxUSD;
+  const col=d.collections||{};
+  const batches=Array.isArray(col.batches)?col.batches:d.batches;
+  const invoices=Array.isArray(col.invoices)?col.invoices:d.invoices;
+  const payments=Array.isArray(col.payments)?col.payments:(d.payments||[]);
+  if(!Array.isArray(batches)||!Array.isArray(invoices)){alert("备份文件无法识别");return;}
+  for(const b of batches)await dbPut("batches",b);
+  for(const i of invoices)await dbPut("invoices",i);
+  for(const p of payments)await dbPut("payments",p);
+  if(Array.isArray(col.kv)){
+    for(const row of col.kv)if(row&&row.key)await dbPut("kv",row);
+  }else{
+    for(const [month,amount] of Object.entries(d.expenses||{}))await kvSet("expense_"+month,parseAmount(amount));
+    if(d.fxUSD)await kvSet("fxUSD",d.fxUSD);
+  }
   await loadState();render();alert("恢复完成");
 }
 

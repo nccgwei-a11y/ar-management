@@ -22,8 +22,8 @@ html,body{height:100%;overflow:hidden}
 body{font-family:"Microsoft YaHei","Segoe UI",sans-serif;background:var(--bg);color:var(--txt);font-size:14px;-webkit-tap-highlight-color:transparent}
 button,input,select{font-family:inherit}
 .app{position:fixed;inset:0;display:flex}
-.main{height:100vh;display:flex;flex:1;min-width:0;flex-direction:column}
-.content{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:22px 24px}
+.main{height:100%;min-height:0;display:flex;flex:1;min-width:0;flex-direction:column}
+.content{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;-webkit-overflow-scrolling:touch;padding:22px 24px}
 .content::-webkit-scrollbar{width:12px;height:12px}
 .content::-webkit-scrollbar-track{background:transparent}
 .content::-webkit-scrollbar-thumb{background:#c3cede;border:3px solid var(--bg);border-radius:8px}
@@ -178,35 +178,69 @@ tr.open .caret{transform:rotate(90deg)}
 .total-row td{font-weight:700;background:#f7f9fc}
 .result-count{font-size:12.5px;color:var(--sub)}
 
-/* ===== 手机适配 ===== */
+/* ===== 手机适配：紧凑导航、双列筛选、卡片内表格滚动、安全区与大触控目标 ===== */
 @media(max-width:900px){
-  .app{flex-direction:column}
-  .side{width:100%;border-right:0;border-bottom:1px solid var(--line)}
-  .side .logo{padding:12px 16px 10px;display:flex;align-items:center;gap:12px}
-  .side .logo img{width:72px;padding:5px}
-  .side .logo small{margin-top:0}
-  .nav{display:flex;overflow-x:auto;padding:6px 10px;gap:6px;flex:0 1 0;scrollbar-width:none}
+  html,body{height:100%;height:100dvh}
+  .app{height:100%;height:100dvh;flex-direction:column}
+  .main{height:auto;flex:1;min-height:0}
+  .side{width:100%;border-right:0;border-bottom:1px solid var(--line);flex-shrink:0;box-shadow:var(--shadow-sm);z-index:20}
+  .side .logo{padding:max(9px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) 8px max(14px,env(safe-area-inset-left));display:flex;align-items:center;gap:10px}
+  .side .logo img{width:58px;padding:4px;border-radius:8px}
+  .side .logo small{margin-top:0;font-size:11px;line-height:1.35}
+  .nav{display:flex;overflow-x:auto;padding:5px max(10px,env(safe-area-inset-right)) 7px max(10px,env(safe-area-inset-left));gap:6px;flex:0 0 auto;scrollbar-width:none;overscroll-behavior-x:contain}
   .nav::-webkit-scrollbar{display:none}
-  .nav button{width:auto;flex-shrink:0;margin:0;padding:9px 13px;font-size:13px;min-height:38px}
+  .nav button{width:auto;flex-shrink:0;margin:0;padding:9px 14px;font-size:13px;min-height:42px;white-space:nowrap}
   .side .foot{display:none}
-  .topbar{padding:10px 14px;gap:8px}
-  .topbar h2{font-size:15px}
-  .content{padding:14px 12px}
-  .cards{grid-template-columns:repeat(2,1fr);gap:10px}
+  .topbar{padding:10px 12px;gap:8px}
+  .topbar h2{font-size:15px;flex:1}
+  .topbar>.spacer{display:none}
+  .sync{padding:5px 9px;font-size:11.5px}
+  .sync .sync-time{display:none}
+  .content{padding:12px max(10px,env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));scrollbar-gutter:auto}
+  .cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-bottom:14px}
   .profit-cards{grid-template-columns:1fr}
-  .kpi{padding:14px 15px}
-  .kpi .num{font-size:19px}
+  .kpi{padding:13px 12px;min-width:0;border-radius:12px}
+  .kpi .label{font-size:12px;margin-bottom:8px;line-height:1.4}
+  .kpi .num{font-size:18px;word-break:break-word;line-height:1.25}
+  .kpi .hint{font-size:11px;line-height:1.45}
+  .panel{margin-bottom:14px;border-radius:12px}
+  .panel .ph{padding:12px;gap:8px}
   .panel .pb{padding:12px}
-  .filter-box{width:100%}
-  .filter-box .search{width:100%}
-  .filter-box input[type=month]{flex:1;min-width:110px}
-  .btn{padding:9px 14px}
-  .field select,.field input{min-width:0;width:100%}
-  .modal{padding:18px 16px;border-radius:14px}
+  .filter-box{width:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+  .filter-box .search{grid-column:1/-1;width:100%}
+  .filter-box input,.filter-box select{width:100%;min-width:0!important;min-height:44px;font-size:16px;padding:8px 9px}
+  .filter-box>span{display:none}
+  .filter-box #resetFilter{grid-column:1/-1;min-height:42px}
+  .btn{min-height:42px;padding:9px 13px;touch-action:manipulation}
+  .btn.sm{min-height:38px;padding:7px 10px}
+  .field{width:100%}
+  .field select,.field input{min-width:0;width:100%;min-height:44px;font-size:16px}
+  .row2{display:grid;grid-template-columns:1fr;gap:10px;align-items:stretch}
+  .row2>.btn{width:100%}
+  .note-line,.warn-line{font-size:12px;line-height:1.55;padding:10px 12px}
+  .content .panel{max-width:100%}
+  .tbl-scroll,.content .tbl-scroll.sr{overflow-x:auto;overflow-y:visible;max-width:100%;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+  .sr th.sr-col,.sr td.sr-col{position:static;background:inherit;box-shadow:none}
+  .sr th.sr-col{background:#f7f9fc}
+  .sr .sr-mark{width:auto;min-width:0;max-width:none}
   th,td{padding:9px 10px;font-size:12.5px}
+  td.name{min-width:160px}
+  .preview-wrap{max-height:55vh}
+  .drop{padding:34px 12px}
+  .modal-mask{padding:12px;align-items:flex-end}
+  .modal{width:100%;max-height:88vh;max-height:88dvh;padding:18px 16px calc(18px + env(safe-area-inset-bottom));border-radius:16px 16px 0 0}
+  #loginMask{align-items:center}
+  #loginMask .modal{border-radius:16px;padding-bottom:18px}
+  .modal input{font-size:16px;min-height:44px}
+  .modal .actions .btn{flex:1;min-height:44px}
+  .empty{padding:34px 12px}
 }
-@media(max-width:480px){
-  .cards{grid-template-columns:1fr}
+@media(max-width:380px){
+  .side .logo img{width:50px}
+  .side .logo small{font-size:10.5px}
+  .nav button{padding:8px 11px;font-size:12.5px}
+  .kpi .num{font-size:16px}
+  .topbar h2{font-size:14px}
 }
 </style>
 </head>
@@ -215,7 +249,7 @@ tr.open .caret{transform:rotate(90deg)}
   <aside class="side">
     <div class="logo">
       <img src="icons/logo-sidebar.png" alt="Hiệp Phát">
-      <small>越南協發有限公司<br>财务管理 · 三端实时同步</small>
+      <small>越南協發有限公司<br>财务管理 · 手机 / 电脑网页同步</small>
     </div>
     <nav class="nav">
       <button data-view="dashboard" class="active">📊 总览</button>
@@ -225,7 +259,7 @@ tr.open .caret{transform:rotate(90deg)}
       <button data-view="import">📥 导入</button>
       <button data-view="data">⚙️ 管理</button>
     </nav>
-    <div class="foot">v5.4.2 · 云端实时同步 · 离线可用<span class="acc" id="sideAccount"></span></div>
+    <div class="foot">v5.5 · 纯网页版 · 云端同步<span class="acc" id="sideAccount"></span></div>
   </aside>
   <div class="main">
     <div class="topbar">
