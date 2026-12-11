@@ -1,6 +1,6 @@
 {
   "name": "ar-management",
-  "version": "5.5.0",
+  "version": "5.5.1",
   "description": "越南協發有限公司财务管理 - Firebase 云同步纯网页版",
   "private": true,
   "scripts": {

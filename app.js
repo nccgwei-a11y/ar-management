@@ -279,14 +279,14 @@ function renderMonthPreview(c){
       <div class="spacer"></div>
       <button class="btn primary" onclick="exportMonthPreview('${m}')">导出该月 Excel</button>
     </div>
-    <div class="muted" style="margin-bottom:10px;font-size:12.5px">行颜色标记：点击每行右侧色点标记（红/黄/蓝/绿），再点一次同色或 × 清除，标记自动保存；点击表头可排序。</div>
+    <div class="muted" style="margin-bottom:10px;font-size:12.5px">每行右侧「收款」可填写收款日期和金额，并自动计入收款记录；点击色点可标记行颜色，点击表头可排序。</div>
     <div class="panel">
       <div class="tbl-scroll sr">
         ${list.length?`<table>
           <thead><tr>
             <th>STT</th><th>客户代码</th><th class="sortable" onclick="toggleInvSort('date')">开票日期${sortArrow('date')}</th><th class="sortable" onclick="toggleInvSort('invoiceNo')">发票号${sortArrow('invoiceNo')}</th><th>公司名称</th><th>税号</th>
             <th>地址</th><th class="num">货款</th><th class="num">增值税</th><th class="num sortable" onclick="toggleInvSort('total')">含税总额${sortArrow('total')}</th>
-            <th class="num sortable" onclick="toggleInvSort('paid')">实际收入${sortArrow('paid')}</th><th class="num sortable" onclick="toggleInvSort('fee')">手续费${sortArrow('fee')}</th><th class="num sortable" onclick="toggleInvSort('unpaid')">未收${sortArrow('unpaid')}</th><th class="sr-col sr-stat">状态</th><th class="sr-col sr-mark">标记</th>
+            <th class="num sortable" onclick="toggleInvSort('paid')">实际收入${sortArrow('paid')}</th><th class="num sortable" onclick="toggleInvSort('fee')">手续费${sortArrow('fee')}</th><th class="num sortable" onclick="toggleInvSort('unpaid')">未收${sortArrow('unpaid')}</th><th class="sr-col sr-stat">状态</th><th class="sr-col sr-pay">收款</th><th class="sr-col sr-mark">标记</th>
           </tr></thead>
           <tbody>
             ${list.map((i,k)=>`<tr class="${i.mark?"mark-"+i.mark:""}">
@@ -299,11 +299,12 @@ function renderMonthPreview(c){
               <td class="num amber">${i.fee?(i.currency==="USD"?fmtUSD(i.fee):fmtVND(i.fee)):"0"}</td>
               <td class="num red">${i.currency==="USD"?fmtUSD(invNativeUnpaid(i)):fmtVND(invUnpaid(i))}</td>
               <td class="sr-col sr-stat">${i.cash?'<span class="tag" style="background:#fff7d6;color:#a16207">现金收入</span>':(invUnpaid(i)<=0?'<span class="tag paid">已清款</span>':((i.paidAmount||0)>0?'<span class="tag part">部分</span>':'<span class="tag unpaid">未收</span>'))}</td>
+              <td class="sr-col sr-pay" style="white-space:nowrap">${invUnpaid(i)>0?`<button class="btn sm primary" onclick="collectInvoice('${i.id}')">收款</button>`:'<span class="muted">—</span>'}</td>
               <td class="sr-col sr-mark" style="white-space:nowrap">${markDotsHtml(i)}</td>
             </tr>`).join("")}
             <tr class="total-row"><td colspan="7">本月合计（VND 口径，外币已折算）</td>
               <td class="num">${fmtVND(gSum)}</td><td class="num">${fmtVND(tSum)}</td><td class="num">${fmtVND(totSum)}</td>
-              <td class="num">${fmtVND(paidSum)}</td><td class="num">${fmtVND(feeSum)}</td><td class="num red">${fmtVND(unpSum)}</td><td class="sr-col sr-stat"></td><td class="sr-col sr-mark"></td></tr>
+              <td class="num">${fmtVND(paidSum)}</td><td class="num">${fmtVND(feeSum)}</td><td class="num red">${fmtVND(unpSum)}</td><td class="sr-col sr-stat"></td><td class="sr-col sr-pay"></td><td class="sr-col sr-mark"></td></tr>
           </tbody></table>`:`<div class="empty">该月没有发票数据</div>`}
       </div></div>`;
 }
@@ -446,8 +447,7 @@ function renderCustomers(c){
                 <td class="num amber">${s.fee?fmtVND(s.fee):"0"}</td>
                 <td class="num red"><b>${fmtVND(s.unpaid)}</b></td><td>${st}</td>
                 <td style="white-space:normal">
-                  ${s.unpaid>0?`<button class="btn sm primary" onclick="collectCustomer('${esc(s.customer)}')">收款</button>
-                  <button class="btn sm" onclick="quickSettleCustomer('${esc(s.customer)}')">清款</button>
+                  ${s.unpaid>0?`<button class="btn sm" onclick="quickSettleCustomer('${esc(s.customer)}')">清款</button>
                   <button class="btn sm" onclick="settleCustomer('${esc(s.customer)}')">全部结清</button>`:""}
                 </td>
               </tr>
@@ -541,7 +541,7 @@ function collectInvoice(id){
 function renderInvoicePayRows(){
   const box=$("#payRowsBox");if(!box)return;
   box.innerHTML=invoicePayRows.map((r,k)=>`
-    <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
+    <div class="pay-row">
       <input type="date" class="pr-date" data-k="${k}" value="${esc(r.date)}" style="min-width:140px">
       <input type="number" step="0.01" class="pr-amt" data-k="${k}" value="${esc(r.amount)}" placeholder="收款金额" style="flex:1;min-width:120px">
       <button class="btn sm danger" onclick="removeInvoicePayRow(${k})">删</button>
